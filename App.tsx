@@ -72,13 +72,13 @@ const App: React.FC = () => {
     debtStats,
     giftStats,
     activeAlerts,
-    loadDebts,
     loadGifts,
     handleAddTransaction,
     handleDeleteTransaction,
     handleUpdateTransaction,
     handleSaveBudgets,
     handleAddDebt,
+    handleDebtEntry,
     handleDeleteDebt,
     handleAddGift,
     handleDeleteGift,
@@ -1279,12 +1279,9 @@ const App: React.FC = () => {
       {/* Debt Detail Modal */}
       {selectedDebt && (
         <DebtDetail
-          debt={selectedDebt}
+          debt={debts.find(d => d.id === selectedDebt.id) ?? selectedDebt}
           onClose={() => setSelectedDebt(null)}
-          onUpdate={() => {
-            loadDebts();
-            setSelectedDebt(null);
-          }}
+          onUpdate={handleDebtEntry}
           onDelete={handleDeleteDebt}
         />
       )}

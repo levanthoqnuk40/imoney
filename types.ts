@@ -55,7 +55,9 @@ export interface Debt {
   person_name: string;
   original_amount: number;
   paid_amount: number;
-  remaining_amount: number; // Computed: original - paid
+  remaining_amount: number;
+  openingType?: DebtType;
+  entries?: DebtPayment[];
   created_date: string;
   due_date?: string;
   description?: string;
@@ -129,6 +131,7 @@ export type SupabaseTransactionDelete = {
 };
 
 export type SupabaseDebtInsert = {
+  id?: string;
   _tempId?: string;
   user_id: string;
   type: 'receivable' | 'payable';
@@ -348,6 +351,7 @@ export type SyncPayload =
   | { table: 'budgets'; action: 'DELETE'; data: SupabaseBudgetDelete }
   | { table: 'categories'; action: 'INSERT' | 'UPDATE'; data: SupabaseCategoryInsert }
   | { table: 'categories'; action: 'DELETE'; data: SupabaseCategoryDelete }
+  | { table: 'debt_entries'; action: 'INSERT'; data: DebtPayment }
   | { table: 'debt_payments'; action: 'INSERT'; data: SupabaseDebtPaymentInsert }
   | { table: 'debt_payments'; action: 'DELETE'; data: SupabaseDebtPaymentDelete }
   | { table: 'expense_events'; action: 'INSERT'; data: SupabaseExpenseEventInsert }

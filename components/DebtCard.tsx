@@ -39,7 +39,7 @@ const DebtCard: React.FC<DebtCardProps> = ({ debt, onClick }) => {
             case 'completed':
                 return { label: 'Đã trả hết', color: 'bg-emerald-100 text-emerald-700' };
             case 'partial':
-                return { label: 'Đang trả', color: 'bg-amber-100 text-amber-700' };
+                return { label: 'Có phát sinh', color: 'bg-amber-100 text-amber-700' };
             default:
                 return { label: 'Chưa trả', color: 'bg-gray-100 text-gray-700' };
         }
@@ -65,7 +65,7 @@ const DebtCard: React.FC<DebtCardProps> = ({ debt, onClick }) => {
                             {debt.person_name}
                         </p>
                         <p className="text-xs text-gray-500">
-                            {isReceivable ? 'Nợ mình' : 'Mình nợ'}
+                            {debt.status === 'completed' ? 'Hết nợ' : isReceivable ? 'Nợ mình' : 'Mình nợ'}
                         </p>
                     </div>
                 </div>
@@ -78,16 +78,18 @@ const DebtCard: React.FC<DebtCardProps> = ({ debt, onClick }) => {
             <div className="mb-3">
                 <p className={`text-lg font-bold ${isReceivable ? 'text-emerald-600' : 'text-rose-600'
                     }`}>
-                    {isReceivable ? '+' : '-'}{debt.remaining_amount.toLocaleString('vi-VN')}đ
+                    {debt.remaining_amount === 0 ? '' : isReceivable ? '+' : '-'}{debt.remaining_amount.toLocaleString('vi-VN')}đ
                 </p>
-                {debt.paid_amount > 0 && (
+                {!debt.entries?.length && debt.paid_amount > 0 && (
                     <p className="text-xs text-gray-500">
                         Đã trả: {debt.paid_amount.toLocaleString('vi-VN')}đ / {debt.original_amount.toLocaleString('vi-VN')}đ
                     </p>
                 )}
             </div>
 
-            {/* Progress bar */}
+            {debt.entries?.length ? (
+                <p className="mb-3 text-xs text-gray-500">{debt.entries.length} lần ghi +/−</p>
+            ) : (
             <div className="mb-3">
                 <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
                     <div
@@ -103,6 +105,7 @@ const DebtCard: React.FC<DebtCardProps> = ({ debt, onClick }) => {
                 <p className="text-xs text-gray-400 mt-1 text-right">{progress.toFixed(0)}%</p>
             </div>
 
+            )}
             {/* Due date warning */}
             {debt.due_date && debt.status !== 'completed' && (
                 <div className={`flex items-center gap-1 text-xs ${isOverdue

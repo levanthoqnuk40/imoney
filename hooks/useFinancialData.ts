@@ -1,3 +1,5 @@
+import { withEntries } from '../services/debtBalance';
+import type { DebtPayment } from '../types';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
@@ -80,7 +82,7 @@ export function useFinancialData(user: User | null) {
       const pendingIds = new Set(
         pendingItems
           .filter(item => item.table === tableName && (item.action === 'INSERT' || item.action === 'UPDATE'))
-          .map(item => item.data.id)
+          .map(item => 'id' in item.data ? item.data.id : undefined)
       );
 
       if (pendingIds.size === 0) {
@@ -503,15 +505,23 @@ export function useFinancialData(user: User | null) {
 
     try {
       if (navigator.onLine) {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('debts')
-          .select('*')
+          .select('*, debt_entries(*)')
+          .order('created_at', { referencedTable: 'debt_entries', ascending: true })
           .eq('user_id', user.id)
           .order('created_at', { ascending: false });
 
+        if (error?.code === 'PGRST200') {
+          // Allow reading old debts before the entries migration is installed.
+          ({ data, error } = await supabase.from('debts').select('*').eq('user_id', user.id)
+            .order('created_at', { ascending: false }));
+        }
         if (error) throw error;
+        const pending = (await SyncService.getPendingItems()).flatMap(item =>
+          item.table === 'debt_entries' ? [item.data] : []);
 
-        const mappedDebts: Debt[] = (data || []).map(d => ({
+        const mappedDebts: Debt[] = (data || []).map(d => withEntries({
           id: d.id,
           user_id: d.user_id,
           type: d.type as DebtType,
@@ -523,7 +533,7 @@ export function useFinancialData(user: User | null) {
           due_date: d.due_date || undefined,
           description: d.description || undefined,
           status: d.status as 'pending' | 'partial' | 'completed'
-        }));
+        }, [...(d.debt_entries ?? []), ...pending]));
 
         const merged = await getMergedLocalAndRemote('debts', mappedDebts);
         setDebts(merged);
@@ -1096,7 +1106,7 @@ export function useFinancialData(user: User | null) {
   }) => {
     if (!user) return;
 
-    const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const tempId = generateUUID();
     const localDebt: Debt = {
       id: tempId,
       user_id: user.id,
@@ -1118,7 +1128,7 @@ export function useFinancialData(user: User | null) {
       table: 'debts',
       action: 'INSERT',
       data: {
-        _tempId: tempId,
+        id: tempId,
         user_id: user.id,
         type: newDebt.type,
         person_name: newDebt.person_name,
@@ -1146,6 +1156,21 @@ export function useFinancialData(user: User | null) {
       await refreshPendingCount();
     }
   }, [user, loadDebts, refreshPendingCount]);
+
+  const handleDebtEntry = useCallback(async (debt: Debt, entry: DebtPayment) => {
+    const waiting = (await SyncService.getPendingItems()).some(item =>
+      item.table === 'debts' && item.action === 'INSERT' && item.data.id === debt.id);
+    if (navigator.onLine && !waiting) {
+      const { error } = await supabase.from('debt_entries').insert(entry);
+      if (error) throw error;
+    } else {
+      await SyncService.addToQueue({ table: 'debt_entries', action: 'INSERT', data: entry });
+      await refreshPendingCount();
+    }
+    setDebts(prev => prev.map(d => d.id === debt.id ? withEntries(d, [entry]) : d));
+    await OfflineDB.put('debts', withEntries(debt, [entry])).catch(error =>
+      console.warn('Could not cache updated debt', error));
+  }, [refreshPendingCount]);
 
   const handleDeleteDebt = useCallback(async (id: string) => {
     if (!user) return;
@@ -2014,6 +2039,7 @@ export function useFinancialData(user: User | null) {
     handleUpdateTransaction,
     handleSaveBudgets,
     handleAddDebt,
+    handleDebtEntry,
     handleDeleteDebt,
     handleAddGift,
     handleDeleteGift,
