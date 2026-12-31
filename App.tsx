@@ -53,6 +53,7 @@ const App: React.FC = () => {
     categories,
     debts,
     gifts,
+    loadExpenseData,
     expenseEvents,
     expenseParticipants,
     expenseSplits,
@@ -162,11 +163,6 @@ const App: React.FC = () => {
   }, [isNotificationPanelOpen]);
 
   // Show loading while checking auth
-  const sharedHash = window.location.hash.match(/^#\/share\/([^?]+)/);
-  if (sharedHash) {
-    return <SharedExpensePublicPage payload={sharedHash[1]} />;
-  }
-
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
@@ -955,7 +951,7 @@ const App: React.FC = () => {
 
         {/* Shared Expenses View */}
         {currentView === 'shared' && (
-          <SharedExpensesList
+          <SharedExpensesList reload={loadExpenseData}
             events={expenseEvents}
             participants={expenseParticipants}
             splits={expenseSplits}
@@ -1357,7 +1353,7 @@ const App: React.FC = () => {
   );
 };
 
-const SharedExpensePublicPage: React.FC<{ payload: string }> = ({ payload }) => {
+export const SharedExpensePublicPage: React.FC<{ payload: string }> = ({ payload }) => {
   let item: { title: string; date: string; amount: number; note?: string; participants?: { name: string; owner: boolean }[] } | null = null;
   try { item = JSON.parse(decodeURIComponent(escape(atob(payload)))); } catch { /* invalid or edited link */ }
   if (!item) return <main className="min-h-screen grid place-items-center p-6"><div className="card p-6 text-center"><h1 className="font-bold text-lg">Liên kết không hợp lệ</h1><p className="text-sm text-gray-500 mt-2">Hãy nhờ người chia sẻ gửi lại liên kết.</p></div></main>;

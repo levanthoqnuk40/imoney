@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ExpenseEvent, ExpenseParticipant, ExpenseSplit, Repayment } from '../types';
 import { getParticipantSettlementStates, getEventRepaymentProgress, generateReminderText } from '../services/sharedExpense.service';
 
-const POPULAR_BANKS = [
+export const POPULAR_BANKS = [
   { id: 'MB', name: 'MB Bank (MB)' },
   { id: 'VCB', name: 'Vietcombank (VCB)' },
   { id: 'TCB', name: 'Techcombank (TCB)' },
@@ -18,7 +18,7 @@ const POPULAR_BANKS = [
   { id: 'SHB', name: 'SHB' },
 ];
 
-const getOfficialBankId = (id: string): string => {
+export const getOfficialBankId = (id: string): string => {
   const mapping: Record<string, string> = {
     mbb: 'MB',
     vcb: 'VCB',

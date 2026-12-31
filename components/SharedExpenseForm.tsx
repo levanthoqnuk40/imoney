@@ -333,13 +333,12 @@ export const SharedExpenseForm: React.FC<SharedExpenseFormProps> = ({
 
           {/* Description */}
           <div>
-            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Mô tả / Ghi chú</label>
-            <input
-              type="text"
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Chi tiết từng món / Ghi chú</label>
+            <textarea rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="w-full px-4 py-3 sm:py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-base"
-              placeholder="VD: Quán bia 88, anh A gửi Momo..."
+              placeholder="Mỗi món một dòng, ví dụ: Tiền ăn 500.000đ"
             />
           </div>
 

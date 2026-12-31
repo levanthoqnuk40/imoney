@@ -2024,6 +2024,7 @@ export function useFinancialData(user: User | null) {
     handleAddExpenseEvent,
     handleUpdateExpenseEvent,
     handleDeleteExpenseEvent,
+    loadExpenseData,
     handleAddRepayment,
     handleDeleteRepayment,
   };
