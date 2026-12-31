@@ -5,6 +5,37 @@ alter table public.sepay_transactions add column if not exists expense_result te
 create unique index if not exists repayments_sepay_reference_unique
  on public.repayments(reference_no) where payment_method='transfer' and reference_no is not null;
 
+-- The webhook RPC intentionally has an empty search_path. Its legacy AFTER INSERT
+-- trigger must resolve its own tables explicitly, even when called from that RPC.
+CREATE OR REPLACE FUNCTION public.process_sepay_transaction()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+ v_user_id UUID;
+ v_type VARCHAR(10);
+ v_category VARCHAR(50);
+ v_tx_date DATE;
+BEGIN
+ SELECT user_id INTO v_user_id FROM public.bank_account_mapping
+ WHERE account_number = NEW.account_number AND is_active = true LIMIT 1;
+ IF v_user_id IS NULL THEN RETURN NEW; END IF;
+ IF NEW.transfer_type = 'in' THEN
+  v_type := 'income'; v_category := 'Chuyển khoản nhận';
+ ELSE
+  v_type := 'expense'; v_category := 'Chuyển khoản đi';
+ END IF;
+ v_tx_date := COALESCE(NEW.transaction_date::DATE, CURRENT_DATE);
+ INSERT INTO public.transactions
+  (user_id, type, amount, category, description, transaction_date, currency, source, sepay_transaction_id)
+ VALUES (v_user_id, v_type, NEW.transfer_amount, v_category,
+  COALESCE(NEW.description, 'Giao dịch từ ' || COALESCE(NEW.gateway, 'ngân hàng')),
+  v_tx_date, 'VND', 'sepay', NEW.id);
+ UPDATE public.sepay_transactions SET processed = true WHERE id = NEW.id;
+ RETURN NEW;
+END;
+$function$;
+
 -- Serialize cash/manual entries and report approvals with webhook payments.
 create or replace function public.guard_sepay_repayment() returns trigger
 language plpgsql security definer set search_path='' as $$
