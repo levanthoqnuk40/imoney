@@ -12,7 +12,16 @@ create function auth.uid() returns uuid language sql as $$ select '${u}'::uuid $
 insert into auth.users values('${u}');
 create table bank_account_mapping(account_number text,user_id uuid,is_active boolean);
 insert into bank_account_mapping values('123','${u}',true);
-create table sepay_transactions(id uuid primary key default gen_random_uuid(),sepay_id bigint unique,gateway varchar,transaction_date timestamptz,account_number varchar,transfer_type varchar,transfer_amount numeric,accumulated numeric,description text,reference_code varchar,raw_payload jsonb);`);
+create table sepay_transactions(id uuid primary key default gen_random_uuid(),sepay_id bigint unique,gateway varchar,transaction_date timestamptz,account_number varchar,transfer_type varchar,transfer_amount numeric,accumulated numeric,description text,reference_code varchar,raw_payload jsonb,processed boolean default false);
+create table transactions(id uuid primary key default gen_random_uuid(),user_id uuid,type varchar,amount numeric,category varchar,description text,transaction_date date,currency varchar,source varchar,sepay_transaction_id uuid unique references sepay_transactions(id));
+-- Legacy trigger used unqualified relations and fails when the new RPC sets search_path to ''.
+create function public.process_sepay_transaction() returns trigger language plpgsql security definer as $
+begin
+  perform 1 from bank_account_mapping where account_number=new.account_number and is_active;
+  return new;
+end $;
+create trigger trigger_process_sepay_transaction after insert on public.sepay_transactions
+for each row execute function public.process_sepay_transaction();`);
   for (const file of [
     'shared_expenses',
     'expense_sharing',
@@ -66,6 +75,12 @@ insert into expense_links(event_id,expires_at,reports) values('${e}',now()+inter
     'review_format',
   );
   await query('reset role');
+  const ledger = (id) => query(
+    'select count(t.id)::int as ledger_count, min(t.type) as type, min(t.amount)::int as amount, bool_and(s.processed) as processed from public.sepay_transactions s left join public.transactions t on t.sepay_transaction_id=s.id where s.sepay_id=$1', [id],
+  );
+  assert.deepEqual(await ledger(1), { ledger_count: 1, type: 'income', amount: 40, processed: true });
+  assert.deepEqual(await ledger(5), { ledger_count: 1, type: 'expense', amount: 10, processed: true });
+  assert.deepEqual(await ledger(4), { ledger_count: 0, type: null, amount: null, processed: false });
   const manual = () =>
     query(
       `insert into repayments(event_id,participant_id,amount) values('${e}','${p}',40)`,
