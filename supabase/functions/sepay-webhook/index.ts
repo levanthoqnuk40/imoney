@@ -85,182 +85,38 @@ Deno.serve(async (req: Request) => {
 
         const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-        // Parse transaction date
-        let parsedDate: string | null = null
-        if (transactionDate) {
-            try {
-                parsedDate = new Date(transactionDate).toISOString()
-            } catch {
-                parsedDate = new Date().toISOString()
-            }
+        // SePay sends local Vietnam time without a zone in its standard payload.
+        const timestamp = String(transactionDate || '').trim().replace(' ', 'T')
+        const localTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp)
+        const date = new Date(localTime ? timestamp + '+07:00' : timestamp)
+        const amount = Number(transferAmount)
+        if (!/^\d+$/.test(String(id)) || !Number.isFinite(amount) || amount <= 0) {
+            return Response.json({ success: false, message: 'Invalid transaction' }, { status: 400, headers: corsHeaders })
         }
 
-        // Xác định transfer_type
-        const resolvedTransferType = transferType ||
-            (body.creditAmount && parseFloat(body.creditAmount) > 0 ? 'in' : 'out')
-
-        // Lưu giao dịch gốc. SePay có thể gửi lại cùng một webhook, vì vậy giao dịch
-        // trùng vẫn phải đi tiếp tới bước đối soát để có thể khôi phục lần xử lý dở dang.
-        const { data, error } = await supabase
-            .from('sepay_transactions')
-            .insert({
-                sepay_id: id,
+        const { data, error } = await supabase.rpc('receive_sepay_payment', {
+            tx: {
+                sepay_id: String(id),
                 gateway: gateway || null,
-                transaction_date: parsedDate,
+                transaction_date: Number.isFinite(date.getTime()) ? date.toISOString() : null,
                 account_number: accountNumber || null,
-                transfer_type: resolvedTransferType,
-                transfer_amount: parseFloat(String(transferAmount)),
-                accumulated: accumulated ? parseFloat(String(accumulated)) : null,
-                description: content || description || null,
+                transfer_type: String(transferType ||
+                    (Number(body.creditAmount) > 0 ? 'in' : 'out')).toLowerCase(),
+                transfer_amount: amount,
+                accumulated: accumulated ?? null,
+                description: String(content || '').trim() || description || null,
                 reference_code: referenceCode || null,
                 raw_payload: body,
-            })
-            .select()
-            .single()
-
-        if (error) {
-            if (error.code !== '23505') {
-                console.error('Supabase insert error:', error)
-                return new Response(
-                    JSON.stringify({ success: false, message: error.message }),
-                    { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-                )
             }
-            console.log('Duplicate transaction; retrying reconciliation:', id)
+        })
+        if (error || !data?.transaction_id) {
+            console.error('SePay transaction rolled back', id, error?.code)
+            return Response.json({ success: false, message: 'Transaction failed' }, { status: 500, headers: corsHeaders })
         }
-
-        if (!error) {
-            console.log('Transaction saved successfully:', data.id)
-        }
-
-        // ============================================
-        // 4. Tự động ghi nhận Hoàn trả chi hộ qua VietQR
-        // ============================================
-        try {
-            const descriptionText = content || description || ''
-            const match = descriptionText.match(/IMN\s*CH\s*([a-f0-9]{5})([a-f0-9]{5})/i)
-            const amount = parseFloat(String(transferAmount))
-            const isIncoming = String(resolvedTransferType).toLowerCase() === 'in'
-            if (match && isIncoming && Number.isFinite(amount) && amount > 0) {
-                const eventShort = match[1].toLowerCase()
-                const participantShort = match[2].toLowerCase()
-                console.log(`Found VietQR code matching event: ${eventShort}, participant: ${participantShort}`)
-
-                // Không dùng PostgREST cast (`id::text`) vì nhiều cấu hình Supabase
-                // không hỗ trợ filter đó. Đối chiếu hậu tố UUID tại đây cho kết quả ổn định.
-                const { data: events, error: eventErr } = await supabase
-                    .from('expense_events')
-                    .select('id, user_id, status')
-                const event = events?.find(e => e.id.toLowerCase().endsWith(eventShort))
-
-                if (!eventErr && event) {
-                    
-                    // Tìm thành viên tham gia có UUID kết thúc bằng participantShort
-                    const { data: participants, error: partErr } = await supabase
-                        .from('expense_participants')
-                        .select('id, display_name')
-                        .eq('event_id', event.id)
-                    const participant = participants?.find(p => p.id.toLowerCase().endsWith(participantShort))
-
-                    if (!partErr && participant) {
-                        // reference_no là khóa idempotency của khoản hoàn trả. Nếu lần trước
-                        // đã tạo rồi thì webhook gửi lại không thể cộng tiền lần hai.
-                        const { data: existingRepayment, error: existingErr } = await supabase
-                            .from('repayments')
-                            .select('id')
-                            .eq('reference_no', String(id))
-                            .maybeSingle()
-                        if (existingErr) throw existingErr
-
-                        const { error: repayErr } = existingRepayment ? { error: null } : await supabase
-                            .from('repayments')
-                            .insert({
-                                event_id: event.id,
-                                participant_id: participant.id,
-                                repayment_date: parsedDate ? parsedDate.split('T')[0] : new Date().toISOString().split('T')[0],
-                                amount: amount,
-                                payment_method: 'transfer',
-                                reference_no: String(id),
-                                note: `Tự động ghi nhận qua VietQR (Sepay: ${id})`
-                            })
-
-                        if (repayErr) {
-                            console.error('Failed to insert auto-repayment:', repayErr)
-                        } else {
-                            console.log(`Auto-repayment logged for participant ${participant.display_name} in event ${event.id} of amount ${amount}`)
-                            
-                            // Cập nhật trạng thái sự kiện dựa trên tổng dư nợ còn lại
-                            const { data: splits } = await supabase
-                                .from('expense_splits')
-                                .select('participant_id, amount_due')
-                                .eq('event_id', event.id)
-
-                            const { data: repayments } = await supabase
-                                .from('repayments')
-                                .select('participant_id, amount')
-                                .eq('event_id', event.id)
-
-                            if (splits && repayments) {
-                                // Tính tổng phải thu từ bạn bè (không tính chủ chi hộ)
-                                const { data: friends } = await supabase
-                                    .from('expense_participants')
-                                    .select('id')
-                                    .eq('event_id', event.id)
-                                    .eq('is_owner', false)
-
-                                const friendIds = (friends || []).map(f => f.id)
-                                
-                                const totalDue = splits
-                                    .filter(s => friendIds.includes(s.participant_id))
-                                    .reduce((sum, s) => sum + parseFloat(s.amount_due), 0)
-
-                                const totalPaid = repayments
-                                    .filter(r => friendIds.includes(r.participant_id))
-                                    .reduce((sum, r) => sum + parseFloat(r.amount), 0)
-                                
-                                let newStatus: 'open' | 'partial' | 'settled' = 'open'
-                                if (totalPaid >= totalDue && totalDue > 0) {
-                                    newStatus = 'settled'
-                                } else if (totalPaid > 0) {
-                                    newStatus = 'partial'
-                                }
-
-                                if (event.status !== newStatus) {
-                                    await supabase
-                                        .from('expense_events')
-                                        .update({ status: newStatus, updated_at: new Date().toISOString() })
-                                        .eq('id', event.id)
-                                    console.log(`Updated event ${event.id} status to ${newStatus}`)
-                                }
-                            }
-                        }
-                    } else {
-                        console.warn(`Participant not found matching short code: ${participantShort}`)
-                    }
-                } else {
-                    console.warn(`Event not found matching short code: ${eventShort}`)
-                }
-            } else if (match) {
-                console.warn(`Ignored invalid shared-expense payment ${id}: transfer type=${resolvedTransferType}, amount=${transferAmount}`)
-            }
-        } catch (repayCatch) {
-            console.error('Error during auto-repayment processing:', repayCatch)
-        }
-
-        return new Response(
-            JSON.stringify({
-                success: true,
-                message: 'Transaction received and processed',
-                transaction_id: data.id
-            }),
-            { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
-
-    } catch (error) {
-        console.error('Webhook processing error:', error)
-        return new Response(
-            JSON.stringify({ success: false, message: 'Internal server error' }),
-            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
+        console.log('SePay reconciliation', id, data.result)
+        return Response.json({ success: true, transaction_id: data.transaction_id }, { headers: corsHeaders })
+    } catch {
+        console.error('SePay webhook processing error')
+        return Response.json({ success: false, message: 'Processing failed' }, { status: 500, headers: corsHeaders })
     }
 })
